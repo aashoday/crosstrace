@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from crosstrace import retriever as dense
 from crosstrace.baselines import bm25, embedding, frame_rule
 from crosstrace.benchmark import Candidate, Query, Split
 from crosstrace.metrics import DEFAULT_KS, evaluate
@@ -47,11 +48,23 @@ def _run_embedding(
     index = embedding.EmbeddingIndex(candidates, encoder, cache)
     return SystemOutput(embedding.rank_queries(index, queries), {})
 
+def _run_dense(
+    candidates: Sequence[Candidate], queries: Sequence[Query]
+) -> SystemOutput:
+    encoder = embedding.SentenceTransformerEncoder()
+    cache = embedding.EmbeddingCache("data/embeddings", encoder.name)
+    index = embedding.EmbeddingIndex(candidates, encoder, cache)
+    retriever = dense.DenseRetriever(index)
+    results = retriever.retrieve_many(list(queries))
+    run = {query_id: item.ids for query_id, item in results.items()}
+    notes = {"retrieval_recall_pct": round(100 * dense.retrieval_recall(results, queries))}
+    return SystemOutput(run, notes)
 
 SYSTEMS: dict[str, Builder] = {
     "bm25": _run_bm25,
     "frame_rule": _run_frame_rule,
     "embedding": _run_embedding,
+    "dense": _run_dense
 }
 
 
@@ -118,7 +131,7 @@ def format_table(result: Mapping[str, Any]) -> str:
     columns = [
         key
         for key in next(iter(systems.values()))
-        if key not in ("n_queries", "no_upstream_frame")
+        if key not in ("n_queries", "no_upstream_frame", "retireval_recall_pct")
     ]
     lines = [f"split: {result['split']}   queries: {result['n_queries']}"]
     lines.append(f"{'system':<12}" + "".join(f"{c:>11}" for c in columns))
@@ -127,6 +140,11 @@ def format_table(result: Mapping[str, Any]) -> str:
         if "no_upstream_frame" in metrics:
             count = int(metrics["no_upstream_frame"])
             lines.append(f"  {name}: {count} queries have no upstream frame")
+        if "retrieval_recall_pct" in metrics:
+            lines.append(
+                f"  {name}: gold answers in the retrieved list: "
+                f"{int(metrics['retrieval_recall_pct'])}%"
+            )
     return "\n".join(lines)
 
 

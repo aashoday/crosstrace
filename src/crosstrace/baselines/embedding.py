@@ -171,8 +171,10 @@ class EmbeddingIndex:
         vector: np.ndarray,
         exclude_same_repo: bool,
         top_k: int,
+        pool: Sequence[Candidate] | None = None,
     ) -> list[tuple[str, float]]:
-        allowed = eligible(query, self._pool, exclude_same_repo)
+        source = self._pool if pool is None else pool
+        allowed = eligible(query, source, exclude_same_repo)
         if not allowed:
             return []
         rows = [self._row[c.id] for c in allowed]
@@ -182,6 +184,28 @@ class EmbeddingIndex:
             key=lambda item: (-item[1], item[0]),
         )
         return ranked[:top_k]
+
+    @property
+    def pool(self) -> list[Candidate]:
+        """The candidates of this index."""
+        return list(self._pool)
+
+    def embed_queries(self, queries: Sequence[Query]) -> np.ndarray:
+        """Return normalized query vectors, one row for each query."""
+        return self._embed_queries(queries)
+
+    def rank_pool(
+        self,
+        query: Query,
+        vector: np.ndarray,
+        pool: Sequence[Candidate],
+        exclude_same_repo: bool = True,
+        top_k: int = 100,
+    ) -> list[tuple[str, float]]:
+        """Rank only the given candidates. The time rule still applies."""
+        if top_k < 1:
+            raise ValueError("top_k must be at least 1")
+        return self._rank(query, vector, exclude_same_repo, top_k, pool)
 
     def search(
         self,
