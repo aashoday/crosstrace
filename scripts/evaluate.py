@@ -18,6 +18,7 @@ from crosstrace.evaluation import (
     load_queries,
     save_results,
 )
+from crosstrace.package_map import load_package_repos
 
 
 def main() -> None:
@@ -27,7 +28,10 @@ def main() -> None:
     parser.add_argument("--split", choices=["time", "lopo"], default="time")
     parser.add_argument("--systems", nargs="+", default=list(SYSTEMS))
     parser.add_argument("--out", default="results/eval.json")
+    parser.add_argument("--projects", default="projects.toml")
     args = parser.parse_args()
+
+    package_repos = load_package_repos(args.projects)
 
     candidates = load_candidates(args.candidates)
     queries = load_queries(args.queries)
@@ -38,7 +42,9 @@ def main() -> None:
 
     results = []
     for split in splits:
-        result = evaluate_split(split, candidates, args.systems)
+        result = evaluate_split(
+            split, candidates, args.systems, package_repos=package_repos
+            )
         results.append(result)
         print(format_table(result))
         print()

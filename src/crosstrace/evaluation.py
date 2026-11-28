@@ -11,6 +11,7 @@ from typing import Any
 
 from crosstrace import retriever as dense
 from crosstrace.baselines import bm25, embedding, frame_rule
+from crosstrace.baselines.frame_rule import DEFAULT_PACKAGE_REPOS
 from crosstrace.benchmark import Candidate, Query, Split
 from crosstrace.metrics import DEFAULT_KS, evaluate
 
@@ -23,42 +24,56 @@ class SystemOutput:
     notes: dict[str, int]
 
 
-Builder = Callable[[Sequence[Candidate], Sequence[Query]], SystemOutput]
+Builder = Callable[
+    [Sequence[Candidate], Sequence[Query], Mapping[str, str]],SystemOutput
+    ]
 
-
-def _run_bm25(candidates: Sequence[Candidate], queries: Sequence[Query]) -> SystemOutput:
+def _run_bm25(
+    candidates: Sequence[Candidate],
+    queries: Sequence[Query],
+    package_repos: Mapping[str, str],
+) -> SystemOutput:
     index = bm25.BM25Index(candidates)
     return SystemOutput(bm25.rank_queries(index, queries), {})
 
 
 def _run_frame_rule(
-    candidates: Sequence[Candidate], queries: Sequence[Query]
+    candidates: Sequence[Candidate],
+    queries: Sequence[Query],
+    package_repos: Mapping[str, str],
 ) -> SystemOutput:
-    rule = frame_rule.FrameRule(candidates)
+    rule = frame_rule.FrameRule(candidates, package_repos)
     return SystemOutput(
         frame_rule.rank_queries(rule, queries),
         {"no_upstream_frame": rule.count_without_upstream_frame(queries)},
     )
 
+
 def _run_embedding(
-    candidates: Sequence[Candidate], queries: Sequence[Query]
+    candidates: Sequence[Candidate],
+    queries: Sequence[Query],
+    package_repos: Mapping[str, str],
 ) -> SystemOutput:
     encoder = embedding.SentenceTransformerEncoder()
     cache = embedding.EmbeddingCache("data/embeddings", encoder.name)
     index = embedding.EmbeddingIndex(candidates, encoder, cache)
     return SystemOutput(embedding.rank_queries(index, queries), {})
 
+
 def _run_dense(
-    candidates: Sequence[Candidate], queries: Sequence[Query]
+    candidates: Sequence[Candidate],
+    queries: Sequence[Query],
+    package_repos: Mapping[str, str],
 ) -> SystemOutput:
     encoder = embedding.SentenceTransformerEncoder()
     cache = embedding.EmbeddingCache("data/embeddings", encoder.name)
     index = embedding.EmbeddingIndex(candidates, encoder, cache)
-    retriever = dense.DenseRetriever(index)
+    retriever = dense.DenseRetriever(index, package_repos)
     results = retriever.retrieve_many(list(queries))
     run = {query_id: item.ids for query_id, item in results.items()}
-    notes = {"retrieval_recall_pct": round(100 * dense.retrieval_recall(results, queries))}
-    return SystemOutput(run, notes)
+    recall = round(100 * dense.retrieval_recall(results, queries))
+    return SystemOutput(run, {"retrieval_recall_pct": recall})
+
 
 SYSTEMS: dict[str, Builder] = {
     "bm25": _run_bm25,
@@ -110,6 +125,7 @@ def evaluate_split(
     candidates: Sequence[Candidate],
     system_names: Sequence[str],
     ks: Sequence[int] = DEFAULT_KS,
+    package_repos: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run the systems on the test queries of one split."""
     unknown = [name for name in system_names if name not in SYSTEMS]
@@ -118,8 +134,9 @@ def evaluate_split(
     test = list(split.test)
     qrels = {q.id: q.gold for q in test}
     systems: dict[str, dict[str, float]] = {}
+    mapping = dict(package_repos or DEFAULT_PACKAGE_REPOS)
     for name in system_names:
-        output = SYSTEMS[name](candidates, test)
+        output = SYSTEMS[name](candidates, test, mapping)
         metrics = evaluate(output.run, qrels, ks)
         systems[name] = {**metrics, **{k: float(v) for k, v in output.notes.items()}}
     return {"split": split.name, "n_queries": len(test), "systems": systems}
