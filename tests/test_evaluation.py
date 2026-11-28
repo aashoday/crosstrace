@@ -146,3 +146,34 @@ def test_save_results(tmp_path):
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["meta"]["split"] == "time"
     assert data["results"][0]["split"] == "time"
+
+def test_custom_package_mapping_is_used():
+    traceback = TRACEBACK.replace("numpy", "mylib")
+    candidates = [
+        Candidate(
+            id="x1",
+            repo="org/mylib",
+            kind="issue",
+            title="t",
+            body="",
+            date=day(1),
+        )
+    ]
+    queries = [
+        Query(
+            id=f"q{n}",
+            repo="scipy/scipy",
+            title="fails",
+            body=traceback,
+            date=day(10 + n),
+            gold=frozenset({"x1"}),
+        )
+        for n in range(5)
+    ]
+    result = evaluate_split(
+        time_split(queries),
+        candidates,
+        ["frame_rule"],
+        package_repos={"mylib": "org/mylib"},
+    )
+    assert result["systems"]["frame_rule"]["mrr"] == 1.0
