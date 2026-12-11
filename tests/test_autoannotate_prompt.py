@@ -64,3 +64,10 @@ def test_system_prompt_names_all_labels():
 
 def test_prompt_version_is_set():
     assert PROMPT_VERSION
+
+def test_prompt_version_is_v2():
+    assert PROMPT_VERSION == "v2"
+
+
+def test_prompt_blocks_cause_from_a_third_project():
+    assert "third project" in SYSTEM_PROMPT
